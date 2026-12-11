@@ -28,8 +28,4 @@ python macro_snapshot.py
 
 Growth, inflation and the external balance are core inputs when assessing a country's macro outlook and sovereign risk. High inflation constrains monetary policy, while large current account deficits increase reliance on foreign financing and exposure to currency pressure.
 
-## Possible extensions
 
-- Add government debt, FX reserves and policy rates
-- Pull additional sources such as IMF data
-- Generate an automated weekly PDF briefing
