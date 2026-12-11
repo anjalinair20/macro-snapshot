@@ -1,0 +1,121 @@
+"""
+Macro Snapshot
+Downloads key macroeconomic indicators for a set of major economies from the
+World Bank API, saves a clean dataset, plots charts and flags macro risks.
+"""
+
+import os
+import requests
+import pandas as pd
+import matplotlib.pyplot as plt
+
+# Countries to cover (World Bank ISO codes). Edit this list to change coverage.
+COUNTRIES = {
+    "USA": "United States",
+    "GBR": "United Kingdom",
+    "DEU": "Germany",
+    "JPN": "Japan",
+    "CHN": "China",
+    "IND": "India",
+    "BRA": "Brazil",
+    "ZAF": "South Africa",
+}
+
+# Indicators to download (World Bank indicator codes)
+INDICATORS = {
+    "NY.GDP.MKTP.KD.ZG": "GDP growth (%)",
+    "FP.CPI.TOTL.ZG": "Inflation (%)",
+    "BN.CAB.XOKA.GD.ZS": "Current account (% of GDP)",
+}
+
+START_YEAR, END_YEAR = 2015, 2025
+
+
+def get_indicator(indicator_code):
+    """Download one indicator for all countries and return it as a DataFrame."""
+    countries = ";".join(COUNTRIES.keys())
+    url = (
+        f"https://api.worldbank.org/v2/country/{countries}/indicator/{indicator_code}"
+        f"?format=json&date={START_YEAR}:{END_YEAR}&per_page=1000"
+    )
+    response = requests.get(url, timeout=30)
+    response.raise_for_status()
+    records = response.json()[1]  # item [0] is metadata, item [1] is the data
+
+    rows = []
+    for r in records:
+        if r["value"] is not None:
+            rows.append({
+                "country": COUNTRIES[r["countryiso3code"]],
+                "year": int(r["date"]),
+                "indicator": INDICATORS[indicator_code],
+                "value": round(r["value"], 2),
+            })
+    return pd.DataFrame(rows)
+
+
+def build_dataset():
+    """Combine all indicators into one wide table: country | year | indicators."""
+    frames = [get_indicator(code) for code in INDICATORS]
+    long_df = pd.concat(frames)
+    wide_df = long_df.pivot_table(
+        index=["country", "year"], columns="indicator", values="value"
+    ).reset_index()
+    return wide_df
+
+
+def latest_snapshot(df):
+    """Take each country's most recent year of data and flag macro risks."""
+    latest = df.sort_values("year").groupby("country").last().reset_index()
+
+    def risk_flags(row):
+        flags = []
+        if row["Inflation (%)"] > 5:
+            flags.append("High inflation")
+        if row["Current account (% of GDP)"] < -3:
+            flags.append("Current account deficit")
+        if row["GDP growth (%)"] < 1:
+            flags.append("Weak growth")
+        return ", ".join(flags) if flags else "None"
+
+    latest["Risk flags"] = latest.apply(risk_flags, axis=1)
+    return latest.sort_values("Inflation (%)", ascending=False)
+
+
+def plot_indicator(df, indicator):
+    """Line chart of one indicator over time, one line per country."""
+    fig, ax = plt.subplots(figsize=(10, 5))
+    for country, data in df.groupby("country"):
+        ax.plot(data["year"], data[indicator], marker="o", label=country)
+    ax.set_title(f"{indicator}, {START_YEAR}-{END_YEAR}")
+    ax.set_xlabel("Year")
+    ax.set_ylabel(indicator)
+    ax.axhline(0, color="grey", linewidth=0.8)
+    ax.legend(fontsize=8, ncol=2)
+    ax.grid(alpha=0.3)
+    filename = indicator.split(" (")[0].lower().replace(" ", "_") + ".png"
+    fig.savefig(os.path.join("charts", filename), dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
+def main():
+    os.makedirs("data", exist_ok=True)
+    os.makedirs("charts", exist_ok=True)
+
+    print("Downloading data from the World Bank API...")
+    df = build_dataset()
+    df.to_csv("data/macro_data.csv", index=False)
+
+    snapshot = latest_snapshot(df)
+    snapshot.to_csv("data/latest_snapshot.csv", index=False)
+
+    for indicator in INDICATORS.values():
+        plot_indicator(df, indicator)
+
+    print("\nLatest macro snapshot (sorted by inflation):\n")
+    print(snapshot.to_string(index=False))
+    print("\nSaved data to /data and charts to /charts.")
+
+
+if __name__ == "__main__":
+    main()
